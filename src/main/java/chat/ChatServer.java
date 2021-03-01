@@ -29,7 +29,7 @@ public final class ChatServer {
     void acceptLoop(ServerSocket listening) throws IOException {
         while (true) {
             Socket socket = listening.accept();
-            socket.close();
+            new ClientHandler(socket).start();
         }
     }
 }
