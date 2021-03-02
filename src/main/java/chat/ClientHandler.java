@@ -38,10 +38,12 @@ final class ClientHandler extends Thread {
             }
             name = cleaned;
             send("OK");
+            server.announceJoin(this);
             String line;
             while ((line = reader.readLine()) != null) {
                 server.announceMessage(this, line);
             }
+            server.drop(this);
         } catch (IOException ex) {
             return;
         }
