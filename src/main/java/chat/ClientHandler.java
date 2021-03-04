@@ -41,6 +41,9 @@ final class ClientHandler extends Thread {
             server.announceJoin(this);
             String line;
             while ((line = reader.readLine()) != null) {
+                if ("QUIT".equals(line)) {
+                    break;
+                }
                 server.announceMessage(this, line);
             }
         } catch (IOException ex) {
