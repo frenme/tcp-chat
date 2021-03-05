@@ -40,10 +40,11 @@ public final class ChatServer {
     }
 
     synchronized boolean tryAdd(ClientHandler handler, String name) {
-        if (names.contains(name)) {
+        String key = name.toLowerCase();
+        if (names.contains(key)) {
             return false;
         }
-        names.add(name);
+        names.add(key);
         clients.add(handler);
         return true;
     }
@@ -62,7 +63,7 @@ public final class ChatServer {
         synchronized (this) {
             removed = clients.remove(handler);
             if (removed && name != null) {
-                names.remove(name);
+                names.remove(name.toLowerCase());
             }
         }
         handler.closeQuietly();
