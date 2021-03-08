@@ -55,5 +55,6 @@ public final class ChatClient {
                 break;
             }
         }
+        socket.close();
     }
 }
