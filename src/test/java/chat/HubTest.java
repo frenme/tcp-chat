@@ -218,6 +218,32 @@ class HubTest {
     }
 
     @Test
+    void lateJoinerGetsHistory() throws Exception {
+        User alice = login("alice");
+        for (int i = 0; i < 25; i++) {
+            slowSay(alice, "lobby", "m" + i);
+        }
+        User bob = login("bob");
+        List<Packet> chats = bob.peer.ofType(Type.CHAT);
+        assertEquals(20, chats.size());
+        assertEquals("m5", chats.get(0).text(3));
+        assertEquals("m24", chats.get(19).text(3));
+        assertEquals(Type.ROSTER, bob.peer.got.get(1).type());
+        assertEquals(Type.CHAT, bob.peer.got.get(2).type());
+    }
+
+    @Test
+    void historyIsPerRoom() throws Exception {
+        User alice = login("alice");
+        send(alice, Packet.of(Type.JOIN_ROOM, "side"));
+        say(alice, "side", "secret");
+        User bob = login("bob");
+        assertTrue(bob.peer.ofType(Type.CHAT).isEmpty());
+        send(bob, Packet.of(Type.JOIN_ROOM, "side"));
+        assertEquals("secret", bob.peer.ofType(Type.CHAT).get(0).text(3));
+    }
+
+    @Test
     void announceGoesToRoom() throws Exception {
         User alice = login("alice");
         alice.peer.clear();
