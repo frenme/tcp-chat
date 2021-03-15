@@ -5,6 +5,7 @@ import chat.proto.ProtocolException;
 import chat.proto.Type;
 
 import java.time.Clock;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -17,6 +18,8 @@ public final class Hub {
     public static final String LOBBY = "lobby";
     private static final int MAX_TEXT = 500;
     private static final int MAX_ROOMS = 10;
+    private static final int HISTORY_LIMIT = 200;
+    private static final int REPLAY_ON_JOIN = 20;
 
     public interface Peer {
         void send(Packet packet);
@@ -64,6 +67,7 @@ public final class Hub {
     private static final class Room {
         final String name;
         final Set<String> members = new TreeSet<>();
+        final ArrayDeque<Entry> history = new ArrayDeque<>();
 
         Room(String name) {
             this.name = name;
@@ -184,6 +188,10 @@ public final class Hub {
             return;
         }
         Entry entry = new Entry(++seq, room.name, member.name, text, clock.millis());
+        room.history.addLast(entry);
+        while (room.history.size() > HISTORY_LIMIT) {
+            room.history.removeFirst();
+        }
         broadcast(room, chatPacket(entry), null);
     }
 
@@ -243,6 +251,13 @@ public final class Hub {
         member.rooms.add(roomName);
         notice(room, member.name + " joined", member);
         send(member, roster(room));
+        int skip = Math.max(0, room.history.size() - REPLAY_ON_JOIN);
+        int index = 0;
+        for (Entry entry : room.history) {
+            if (index++ >= skip) {
+                send(member, chatPacket(entry));
+            }
+        }
     }
 
     private void leave(Member member) {
