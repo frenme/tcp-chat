@@ -1,0 +1,229 @@
+package chat;
+
+import chat.proto.Packet;
+import chat.proto.Type;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class HubTest {
+    private final TestClock clock = new TestClock(1_000_000L);
+    private Hub hub;
+
+    @BeforeEach
+    void setUp() {
+        hub = new Hub(clock);
+    }
+
+    private static final class User {
+        final FakePeer peer = new FakePeer();
+        Hub.Conn conn;
+    }
+
+    private User login(String name) throws Exception {
+        User user = new User();
+        user.conn = hub.open(user.peer);
+        hub.handle(user.conn, Packet.of(Type.LOGIN, name));
+        return user;
+    }
+
+    private void send(User user, Packet packet) {
+        hub.handle(user.conn, packet);
+    }
+
+    private void say(User user, String room, String text) {
+        send(user, Packet.of(Type.SAY, room, text));
+    }
+
+    private void slowSay(User user, String room, String text) {
+        say(user, room, text);
+        clock.advance(1_000);
+    }
+
+    private static String code(FakePeer peer) throws Exception {
+        List<Packet> errors = peer.ofType(Type.ERROR);
+        return errors.isEmpty() ? null : errors.get(errors.size() - 1).text(0);
+    }
+
+    @Test
+    void loginWelcomesAndJoinsLobby() throws Exception {
+        User alice = login("Alice");
+        Packet welcome = alice.peer.got.get(0);
+        assertEquals(Type.WELCOME, welcome.type());
+        assertEquals("Alice", welcome.text(0));
+        assertEquals("new", welcome.text(3));
+        Packet roster = alice.peer.ofType(Type.ROSTER).get(0);
+        assertEquals("lobby", roster.text(0));
+        assertEquals("Alice", roster.text(1));
+        assertEquals(1, hub.online());
+    }
+
+    @Test
+    void rejectsDuplicateAndBadNames() throws Exception {
+        login("alice");
+        User dup = login("ALICE");
+        assertEquals("409", code(dup.peer));
+        User bad = login("bad name");
+        assertEquals("400", code(bad.peer));
+        User blank = login("   ");
+        assertEquals("400", code(blank.peer));
+        assertEquals(1, hub.online());
+    }
+
+    @Test
+    void loginIsRequiredFirst() throws Exception {
+        User user = new User();
+        user.conn = hub.open(user.peer);
+        hub.handle(user.conn, Packet.of(Type.SAY, "lobby", "hi"));
+        assertEquals("401", code(user.peer));
+    }
+
+    @Test
+    void badPacketGivesError() throws Exception {
+        User alice = login("alice");
+        send(alice, Packet.of(Type.SAY));
+        assertEquals("400", code(alice.peer));
+        send(alice, Packet.of(Type.CHAT, "1"));
+        assertEquals("400", code(alice.peer));
+    }
+
+    @Test
+    void sayReachesEveryoneInRoom() throws Exception {
+        User alice = login("alice");
+        User bob = login("bob");
+        alice.peer.clear();
+        bob.peer.clear();
+        say(bob, "lobby", "  hello there ");
+        for (User user : new User[] {alice, bob}) {
+            Packet chat = user.peer.ofType(Type.CHAT).get(0);
+            assertEquals("lobby", chat.text(1));
+            assertEquals("bob", chat.text(2));
+            assertEquals("hello there", chat.text(3));
+        }
+        assertEquals(alice.peer.ofType(Type.CHAT).get(0).number(0), bob.peer.ofType(Type.CHAT).get(0).number(0));
+    }
+
+    @Test
+    void sequenceNumbersGrow() throws Exception {
+        User alice = login("alice");
+        alice.peer.clear();
+        say(alice, "lobby", "one");
+        say(alice, "lobby", "two");
+        List<Packet> chats = alice.peer.ofType(Type.CHAT);
+        assertTrue(chats.get(1).number(0) > chats.get(0).number(0));
+    }
+
+    @Test
+    void sayChecksRoomAndText() throws Exception {
+        User alice = login("alice");
+        User bob = login("bob");
+        send(bob, Packet.of(Type.JOIN_ROOM, "side"));
+        say(alice, "side", "hi");
+        assertEquals("403", code(alice.peer));
+        say(alice, "nope", "hi");
+        assertEquals("403", code(alice.peer));
+        say(alice, "lobby", "   ");
+        assertEquals("400", code(alice.peer));
+        say(alice, "lobby", "x".repeat(501));
+        assertEquals("400", code(alice.peer));
+        say(alice, "bad room!", "hi");
+        assertEquals("403", code(alice.peer));
+    }
+
+    @Test
+    void joinAndLeaveRooms() throws Exception {
+        User alice = login("alice");
+        User bob = login("bob");
+        send(alice, Packet.of(Type.JOIN_ROOM, "Chess"));
+        send(bob, Packet.of(Type.JOIN_ROOM, "chess"));
+        assertEquals("joined", alice.peer.ofType(Type.NOTICE).get(alice.peer.ofType(Type.NOTICE).size() - 1).text(1).split(" ")[1]);
+        say(bob, "chess", "e4");
+        assertEquals("e4", alice.peer.ofType(Type.CHAT).get(0).text(3));
+        send(bob, Packet.of(Type.LEAVE_ROOM, "chess"));
+        assertEquals("bob left", alice.peer.last().text(1));
+        say(bob, "chess", "again");
+        assertEquals("403", code(bob.peer));
+        send(alice, Packet.of(Type.LEAVE_ROOM, "chess"));
+        send(alice, Packet.of(Type.LIST, "rooms"));
+        assertEquals("lobby:2", alice.peer.last().text(0));
+        assertEquals(1, alice.peer.last().size());
+    }
+
+    @Test
+    void joinValidatesRoomName() throws Exception {
+        User alice = login("alice");
+        send(alice, Packet.of(Type.JOIN_ROOM, "bad room"));
+        assertEquals("400", code(alice.peer));
+        send(alice, Packet.of(Type.JOIN_ROOM, "x".repeat(25)));
+        assertEquals("400", code(alice.peer));
+        alice.peer.clear();
+        for (int i = 0; i < 9; i++) {
+            send(alice, Packet.of(Type.JOIN_ROOM, "room" + i));
+        }
+        assertNull(code(alice.peer));
+        send(alice, Packet.of(Type.JOIN_ROOM, "one-more"));
+        assertEquals("403", code(alice.peer));
+    }
+
+    @Test
+    void whoAndRoomsLists() throws Exception {
+        User alice = login("alice");
+        login("bob");
+        send(alice, Packet.of(Type.LIST, "who", "lobby"));
+        Packet who = alice.peer.last();
+        assertEquals(Type.ROSTER, who.type());
+        assertEquals(3, who.size());
+        send(alice, Packet.of(Type.LIST, "rooms"));
+        assertEquals("lobby:2", alice.peer.last().text(0));
+        send(alice, Packet.of(Type.LIST, "who", "ghost"));
+        assertEquals("404", code(alice.peer));
+        send(alice, Packet.of(Type.LIST, "other"));
+        assertEquals("400", code(alice.peer));
+    }
+
+    @Test
+    void pingGetsPong() throws Exception {
+        User alice = login("alice");
+        send(alice, Packet.of(Type.PING));
+        assertEquals(Type.PONG, alice.peer.last().type());
+    }
+
+    @Test
+    void byeClosesAndAnnouncesLeave() throws Exception {
+        User alice = login("alice");
+        User bob = login("bob");
+        alice.peer.clear();
+        send(bob, Packet.of(Type.BYE));
+        assertEquals("bye", bob.peer.closed);
+        assertEquals("bob left", alice.peer.last().text(1));
+        assertEquals(1, hub.online());
+        User again = login("bob");
+        assertEquals(Type.WELCOME, again.peer.got.get(0).type());
+    }
+
+    @Test
+    void disconnectAnnouncesLeave() throws Exception {
+        User alice = login("alice");
+        User bob = login("bob");
+        alice.peer.clear();
+        hub.disconnected(bob.conn);
+        assertEquals("bob left", alice.peer.last().text(1));
+        assertEquals(1, hub.online());
+    }
+
+    @Test
+    void announceGoesToRoom() throws Exception {
+        User alice = login("alice");
+        alice.peer.clear();
+        hub.announce("lobby", "maintenance");
+        assertEquals("maintenance", alice.peer.last().text(1));
+        hub.announce("nowhere", "ignored");
+        assertEquals(1, alice.peer.got.size());
+    }
+}
