@@ -244,6 +244,41 @@ class HubTest {
     }
 
     @Test
+    void whisperReachesBothSides() throws Exception {
+        User alice = login("alice");
+        User bob = login("bob");
+        User carol = login("carol");
+        alice.peer.clear();
+        bob.peer.clear();
+        carol.peer.clear();
+        send(alice, Packet.of(Type.WHISPER, "BOB", " psst "));
+        Packet got = bob.peer.ofType(Type.PRIVATE).get(0);
+        assertEquals("alice", got.text(0));
+        assertEquals("bob", got.text(1));
+        assertEquals("psst", got.text(2));
+        assertEquals(got, alice.peer.ofType(Type.PRIVATE).get(0));
+        assertTrue(carol.peer.got.isEmpty());
+    }
+
+    @Test
+    void whisperErrors() throws Exception {
+        User alice = login("alice");
+        send(alice, Packet.of(Type.WHISPER, "ghost", "hi"));
+        assertEquals("404", code(alice.peer));
+        login("bob");
+        send(alice, Packet.of(Type.WHISPER, "bob", "  "));
+        assertEquals("400", code(alice.peer));
+    }
+
+    @Test
+    void whisperToSelfArrivesOnce() throws Exception {
+        User alice = login("alice");
+        alice.peer.clear();
+        send(alice, Packet.of(Type.WHISPER, "alice", "note"));
+        assertEquals(1, alice.peer.ofType(Type.PRIVATE).size());
+    }
+
+    @Test
     void announceGoesToRoom() throws Exception {
         User alice = login("alice");
         alice.peer.clear();
