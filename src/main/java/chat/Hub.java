@@ -151,6 +151,9 @@ public final class Hub {
             case SAY:
                 say(member, packet);
                 break;
+            case WHISPER:
+                whisper(member, packet);
+                break;
             case JOIN_ROOM:
                 joinCommand(member, packet);
                 break;
@@ -193,6 +196,28 @@ public final class Hub {
             room.history.removeFirst();
         }
         broadcast(room, chatPacket(entry), null);
+    }
+
+    private void whisper(Member member, Packet packet) throws ProtocolException {
+        String to = packet.text(0).trim().toLowerCase();
+        String text = packet.text(1).trim();
+        if (!allow(member)) {
+            return;
+        }
+        if (text.isEmpty() || text.length() > MAX_TEXT) {
+            error(member, "400", "bad text");
+            return;
+        }
+        Member target = byName.get(to);
+        if (target == null || target.conn == null) {
+            error(member, "404", "no such user");
+            return;
+        }
+        Packet message = Packet.of(Type.PRIVATE, member.name, target.name, text, String.valueOf(clock.millis()));
+        send(target, message);
+        if (target != member) {
+            send(member, message);
+        }
     }
 
     private void joinCommand(Member member, Packet packet) throws ProtocolException {
