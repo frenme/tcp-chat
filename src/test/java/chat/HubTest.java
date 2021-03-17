@@ -279,6 +279,58 @@ class HubTest {
     }
 
     @Test
+    void floodIsLimited() throws Exception {
+        User alice = login("alice");
+        alice.peer.clear();
+        for (int i = 0; i < 5; i++) {
+            say(alice, "lobby", "m" + i);
+        }
+        assertNull(code(alice.peer));
+        say(alice, "lobby", "too fast");
+        assertEquals("429", code(alice.peer));
+        assertEquals(5, alice.peer.ofType(Type.CHAT).size());
+        clock.advance(1_000);
+        say(alice, "lobby", "ok again");
+        assertEquals(6, alice.peer.ofType(Type.CHAT).size());
+    }
+
+    @Test
+    void whisperCountsTowardsLimit() throws Exception {
+        User alice = login("alice");
+        login("bob");
+        for (int i = 0; i < 5; i++) {
+            send(alice, Packet.of(Type.WHISPER, "bob", "x"));
+        }
+        send(alice, Packet.of(Type.WHISPER, "bob", "x"));
+        assertEquals("429", code(alice.peer));
+    }
+
+    @Test
+    void persistentFloodIsKicked() throws Exception {
+        User alice = login("alice");
+        User bob = login("bob");
+        bob.peer.clear();
+        for (int i = 0; i < 20; i++) {
+            say(alice, "lobby", "spam");
+        }
+        assertEquals("flood", alice.peer.closed);
+        assertEquals("flood", alice.peer.ofType(Type.KICK).get(0).text(0));
+        assertEquals(1, hub.online());
+        assertEquals("alice left", bob.peer.last().text(1));
+    }
+
+    @Test
+    void slowSenderIsNotKicked() throws Exception {
+        User alice = login("alice");
+        for (int i = 0; i < 50; i++) {
+            say(alice, "lobby", "m" + i);
+            clock.advance(600);
+        }
+        assertNull(alice.peer.closed);
+        assertNull(code(alice.peer));
+    }
+
+    @Test
     void announceGoesToRoom() throws Exception {
         User alice = login("alice");
         alice.peer.clear();
