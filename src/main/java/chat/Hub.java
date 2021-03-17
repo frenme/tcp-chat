@@ -20,6 +20,9 @@ public final class Hub {
     private static final int MAX_ROOMS = 10;
     private static final int HISTORY_LIMIT = 200;
     private static final int REPLAY_ON_JOIN = 20;
+    private static final int FLOOD_BURST = 5;
+    private static final double FLOOD_RATE = 2.0;
+    private static final int MAX_VIOLATIONS = 10;
 
     public interface Peer {
         void send(Packet packet);
@@ -41,6 +44,8 @@ public final class Hub {
         final String key;
         final Set<String> rooms = new TreeSet<>();
         Conn conn;
+        TokenBucket bucket;
+        int violations;
 
         Member(String name) {
             this.name = name;
@@ -141,6 +146,7 @@ public final class Hub {
         member.conn = conn;
         conn.member = member;
         byName.put(member.key, member);
+        member.bucket = new TokenBucket(clock, FLOOD_BURST, FLOOD_RATE);
         String token0 = "";
         conn.peer.send(Packet.of(Type.WELCOME, member.name, token0, String.valueOf(clock.millis()), "new"));
         join(member, LOBBY);
@@ -309,7 +315,22 @@ public final class Hub {
     }
 
     private boolean allow(Member member) {
-        return true;
+        if (member.bucket.tryTake()) {
+            member.violations = 0;
+            return true;
+        }
+        member.violations++;
+        if (member.violations >= MAX_VIOLATIONS) {
+            Conn conn = member.conn;
+            send(member, Packet.of(Type.KICK, "flood"));
+            leave(member);
+            if (conn != null) {
+                conn.peer.close("flood");
+            }
+            return false;
+        }
+        error(member, "429", "slow down");
+        return false;
     }
 
     private void broadcast(Room room, Packet packet, Member except) {
