@@ -200,8 +200,10 @@ public final class Hub {
             return;
         }
         if (member.conn != null) {
-            error(conn.peer, "409", "session in use");
-            return;
+            Conn old = member.conn;
+            member.conn = null;
+            old.member = null;
+            old.peer.close("session taken over");
         }
         member.conn = conn;
         member.detachedAt = 0;

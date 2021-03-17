@@ -373,10 +373,18 @@ class HubTest {
     }
 
     @Test
-    void liveSessionCannotBeResumed() throws Exception {
+    void liveSessionIsTakenOver() throws Exception {
         User alice = login("alice");
-        User second = resume("alice", token(alice), 0);
-        assertEquals("409", code(second.peer));
+        User bob = login("bob");
+        String token = token(alice);
+        say(bob, "lobby", "hi");
+        User second = resume("alice", token, 0);
+        assertEquals("resumed", second.peer.got.get(0).text(3));
+        assertEquals("session taken over", alice.peer.closed);
+        hub.disconnected(alice.conn);
+        assertEquals(2, hub.online());
+        say(second, "lobby", "still me");
+        assertEquals("still me", bob.peer.last().text(3));
     }
 
     @Test
