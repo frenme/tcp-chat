@@ -3,10 +3,13 @@ package chat;
 import chat.proto.Packet;
 import chat.proto.ProtocolException;
 import chat.proto.Type;
+import chat.crypto.Hex;
 
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +47,8 @@ public final class Hub {
         final String key;
         final Set<String> rooms = new TreeSet<>();
         Conn conn;
+        String token = "";
+        long detachedAt;
         TokenBucket bucket;
         int violations;
 
@@ -83,11 +88,19 @@ public final class Hub {
     private final Map<String, Member> byName = new HashMap<>();
     private final Map<String, Room> rooms = new TreeMap<>();
     private long seq;
+    private final Map<String, Member> byToken = new HashMap<>();
+    private final SecureRandom random = new SecureRandom();
+    private final long resumeWindowMillis;
+
 
     public Hub(Clock clock) {
-        this.clock = clock;
+        this(clock, 60_000L);
     }
 
+    public Hub(Clock clock, long resumeWindowMillis) {
+        this.clock = clock;
+        this.resumeWindowMillis = resumeWindowMillis;
+    }
 
     public Conn open(Peer peer) {
         return new Conn(peer);
@@ -115,10 +128,23 @@ public final class Hub {
             return;
         }
         conn.member = null;
-        leave(member);
+        member.conn = null;
+        member.detachedAt = clock.millis();
+        for (String roomName : member.rooms) {
+            Room room = rooms.get(roomName);
+            if (room != null) {
+                notice(room, member.name + " lost connection", member);
+            }
+        }
     }
 
     public void tick() {
+        long now = clock.millis();
+        for (Member member : new ArrayList<>(byName.values())) {
+            if (member.conn == null && now - member.detachedAt > resumeWindowMillis) {
+                leave(member);
+            }
+        }
     }
 
     public void announce(String roomName, String text) {
@@ -138,6 +164,12 @@ public final class Hub {
             error(conn.peer, "400", "bad name");
             return;
         }
+        String token = packet.size() > 1 ? packet.text(1) : "";
+        if (!token.isEmpty()) {
+            long lastSeq = packet.size() > 2 ? packet.number(2) : 0;
+            resume(conn, name, token, lastSeq);
+            return;
+        }
         Member member = new Member(name);
         if (byName.containsKey(member.key)) {
             error(conn.peer, "409", "name taken");
@@ -147,9 +179,60 @@ public final class Hub {
         conn.member = member;
         byName.put(member.key, member);
         member.bucket = new TokenBucket(clock, FLOOD_BURST, FLOOD_RATE);
+        member.token = newToken();
+        byToken.put(member.token, member);
         String token0 = "";
+        token0 = member.token;
         conn.peer.send(Packet.of(Type.WELCOME, member.name, token0, String.valueOf(clock.millis()), "new"));
         join(member, LOBBY);
+    }
+
+    private String newToken() {
+        byte[] raw = new byte[16];
+        random.nextBytes(raw);
+        return Hex.encode(raw);
+    }
+
+    private void resume(Conn conn, String name, String token, long lastSeq) {
+        Member member = byToken.get(token);
+        if (member == null || !member.name.equalsIgnoreCase(name)) {
+            error(conn.peer, "401", "unknown session");
+            return;
+        }
+        if (member.conn != null) {
+            error(conn.peer, "409", "session in use");
+            return;
+        }
+        member.conn = conn;
+        member.detachedAt = 0;
+        conn.member = member;
+        conn.peer.send(Packet.of(Type.WELCOME, member.name, member.token, String.valueOf(clock.millis()), "resumed"));
+        replay(member, lastSeq);
+        for (String roomName : member.rooms) {
+            Room room = rooms.get(roomName);
+            if (room != null) {
+                notice(room, member.name + " is back", member);
+            }
+        }
+    }
+
+    private void replay(Member member, long lastSeq) {
+        List<Entry> missed = new ArrayList<>();
+        for (String roomName : member.rooms) {
+            Room room = rooms.get(roomName);
+            if (room == null) {
+                continue;
+            }
+            for (Entry entry : room.history) {
+                if (entry.seq > lastSeq) {
+                    missed.add(entry);
+                }
+            }
+        }
+        missed.sort(Comparator.comparingLong(e -> e.seq));
+        for (Entry entry : missed) {
+            send(member, chatPacket(entry));
+        }
     }
 
     private void dispatch(Conn conn, Member member, Packet packet) throws ProtocolException {
@@ -302,6 +385,7 @@ public final class Hub {
         }
         member.rooms.clear();
         byName.remove(member.key);
+        byToken.remove(member.token);
         if (member.conn != null) {
             member.conn.member = null;
             member.conn = null;
