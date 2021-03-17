@@ -208,16 +208,6 @@ class HubTest {
     }
 
     @Test
-    void disconnectAnnouncesLeave() throws Exception {
-        User alice = login("alice");
-        User bob = login("bob");
-        alice.peer.clear();
-        hub.disconnected(bob.conn);
-        assertEquals("bob left", alice.peer.last().text(1));
-        assertEquals(1, hub.online());
-    }
-
-    @Test
     void lateJoinerGetsHistory() throws Exception {
         User alice = login("alice");
         for (int i = 0; i < 25; i++) {
@@ -276,6 +266,117 @@ class HubTest {
         alice.peer.clear();
         send(alice, Packet.of(Type.WHISPER, "alice", "note"));
         assertEquals(1, alice.peer.ofType(Type.PRIVATE).size());
+    }
+
+    private static String token(User user) throws Exception {
+        return user.peer.got.get(0).text(1);
+    }
+
+    private User resume(String name, String token, long lastSeq) throws Exception {
+        User user = new User();
+        user.conn = hub.open(user.peer);
+        hub.handle(user.conn, Packet.of(Type.LOGIN, name, token, String.valueOf(lastSeq)));
+        return user;
+    }
+
+    @Test
+    void welcomeCarriesToken() throws Exception {
+        User alice = login("alice");
+        assertEquals(32, token(alice).length());
+        assertFalse(token(alice).equals(token(login("bob"))));
+    }
+
+    @Test
+    void disconnectedMemberKeepsNameAndRooms() throws Exception {
+        User alice = login("alice");
+        User bob = login("bob");
+        alice.peer.clear();
+        hub.disconnected(bob.conn);
+        assertEquals("bob lost connection", alice.peer.last().text(1));
+        assertEquals(2, hub.online());
+        assertEquals("409", code(login("bob").peer));
+    }
+
+    @Test
+    void resumeReplaysMissedMessages() throws Exception {
+        User alice = login("alice");
+        User bob = login("bob");
+        say(bob, "lobby", "before");
+        long seen = alice.peer.ofType(Type.CHAT).get(0).number(0);
+        String token = token(alice);
+        hub.disconnected(alice.conn);
+        say(bob, "lobby", "while away 1");
+        say(bob, "lobby", "while away 2");
+        bob.peer.clear();
+        User back = resume("alice", token, seen);
+        assertEquals("resumed", back.peer.got.get(0).text(3));
+        List<Packet> chats = back.peer.ofType(Type.CHAT);
+        assertEquals(2, chats.size());
+        assertEquals("while away 1", chats.get(0).text(3));
+        assertEquals("while away 2", chats.get(1).text(3));
+        assertEquals("alice is back", bob.peer.last().text(1));
+        say(back, "lobby", "hello again");
+        assertEquals("hello again", bob.peer.ofType(Type.CHAT).get(0).text(3));
+    }
+
+    @Test
+    void resumeMergesRoomsInOrder() throws Exception {
+        User alice = login("alice");
+        User bob = login("bob");
+        send(alice, Packet.of(Type.JOIN_ROOM, "side"));
+        send(bob, Packet.of(Type.JOIN_ROOM, "side"));
+        String token = token(alice);
+        hub.disconnected(alice.conn);
+        say(bob, "side", "s1");
+        say(bob, "lobby", "l1");
+        say(bob, "side", "s2");
+        User back = resume("alice", token, 0);
+        List<Packet> chats = back.peer.ofType(Type.CHAT);
+        assertEquals("s1", chats.get(0).text(3));
+        assertEquals("l1", chats.get(1).text(3));
+        assertEquals("s2", chats.get(2).text(3));
+    }
+
+    @Test
+    void wrongTokenOrNameIsRejected() throws Exception {
+        User alice = login("alice");
+        login("bob");
+        hub.disconnected(alice.conn);
+        assertEquals("401", code(resume("alice", "deadbeef", 0).peer));
+        assertEquals("401", code(resume("bob", token(alice), 0).peer));
+    }
+
+    @Test
+    void detachedMemberExpires() throws Exception {
+        User alice = login("alice");
+        User bob = login("bob");
+        String token = token(alice);
+        hub.disconnected(alice.conn);
+        clock.advance(59_000);
+        hub.tick();
+        assertEquals(2, hub.online());
+        bob.peer.clear();
+        clock.advance(2_000);
+        hub.tick();
+        assertEquals(1, hub.online());
+        assertEquals("alice left", bob.peer.last().text(1));
+        assertEquals("401", code(resume("alice", token, 0).peer));
+        assertEquals(Type.WELCOME, login("alice").peer.got.get(0).type());
+    }
+
+    @Test
+    void byeDoesNotAllowResume() throws Exception {
+        User alice = login("alice");
+        String token = token(alice);
+        send(alice, Packet.of(Type.BYE));
+        assertEquals("401", code(resume("alice", token, 0).peer));
+    }
+
+    @Test
+    void liveSessionCannotBeResumed() throws Exception {
+        User alice = login("alice");
+        User second = resume("alice", token(alice), 0);
+        assertEquals("409", code(second.peer));
     }
 
     @Test
