@@ -91,6 +91,7 @@ public final class Hub {
     private final Map<String, Member> byToken = new HashMap<>();
     private final SecureRandom random = new SecureRandom();
     private final long resumeWindowMillis;
+    private final Stats stats;
 
 
     public Hub(Clock clock) {
@@ -100,10 +101,15 @@ public final class Hub {
     public Hub(Clock clock, long resumeWindowMillis) {
         this.clock = clock;
         this.resumeWindowMillis = resumeWindowMillis;
+        this.stats = new Stats(clock);
     }
 
     public Conn open(Peer peer) {
         return new Conn(peer);
+    }
+
+    public Stats stats() {
+        return stats;
     }
 
     public int online() {
@@ -257,6 +263,9 @@ public final class Hub {
             case PING:
                 send(member, Packet.of(Type.PONG));
                 break;
+            case STATS:
+                send(member, Packet.of(Type.NOTICE, "*", stats.line(byName.size(), rooms.size())));
+                break;
             case BYE:
                 leave(member);
                 conn.peer.close("bye");
@@ -286,6 +295,7 @@ public final class Hub {
         while (room.history.size() > HISTORY_LIMIT) {
             room.history.removeFirst();
         }
+        stats.messages.increment();
         broadcast(room, chatPacket(entry), null);
     }
 

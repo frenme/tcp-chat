@@ -440,6 +440,20 @@ class HubTest {
     }
 
     @Test
+    void statsCommandReportsCounters() throws Exception {
+        User alice = login("alice");
+        say(alice, "lobby", "one");
+        say(alice, "lobby", "two");
+        clock.advance(5_000);
+        send(alice, Packet.of(Type.STATS));
+        String line = alice.peer.last().text(1);
+        assertTrue(line.contains("online=1"), line);
+        assertTrue(line.contains("rooms=1"), line);
+        assertTrue(line.contains("messages=2"), line);
+        assertTrue(line.contains("uptime=5s"), line);
+    }
+
+    @Test
     void announceGoesToRoom() throws Exception {
         User alice = login("alice");
         alice.peer.clear();
