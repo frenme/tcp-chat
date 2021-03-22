@@ -6,4 +6,6 @@ public final class ServerOptions {
     public int port = 5000;
     public Path keyFile = Path.of("server.key");
     public long resumeWindowMillis = 60_000L;
+    public long handshakeTimeoutMillis = 5_000L;
+    public long idleTimeoutMillis = 60_000L;
 }
