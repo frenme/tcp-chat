@@ -180,4 +180,41 @@ class ServerTest {
         }));
     }
 
+    @Test
+    void silentSocketIsDroppedAfterHandshakeTimeout() throws Exception {
+        ServerOptions options = new ServerOptions();
+        options.port = 0;
+        options.handshakeTimeoutMillis = 300;
+        start(options);
+        try (Socket socket = new Socket("127.0.0.1", port)) {
+            assertClosed(socket);
+        }
+    }
+
+    @Test
+    void idleClientIsKicked() throws Exception {
+        ServerOptions options = new ServerOptions();
+        options.port = 0;
+        options.idleTimeoutMillis = 400;
+        start(options);
+        ChatConnection alice = login("alice");
+        assertEquals("idle", until(alice, Type.KICK).text(0));
+        assertThrows(IOException.class, alice::receive);
+        assertTrue(server.hub().online() <= 1);
+    }
+
+    @Test
+    void pingKeepsLinkAlive() throws Exception {
+        ServerOptions options = new ServerOptions();
+        options.port = 0;
+        options.idleTimeoutMillis = 600;
+        start(options);
+        ChatConnection alice = login("alice");
+        for (int i = 0; i < 8; i++) {
+            Thread.sleep(200);
+            alice.send(Packet.of(Type.PING));
+            assertEquals(Type.PONG, until(alice, Type.PONG).type());
+        }
+    }
+
 }

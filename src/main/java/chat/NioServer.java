@@ -37,6 +37,7 @@ public final class NioServer {
     private ServerSocketChannel server;
     private Thread thread;
     private volatile boolean stopping;
+    private long lastSweep;
 
     public NioServer(ServerOptions options, Identity identity, Clock clock) {
         this.options = options;
@@ -84,6 +85,7 @@ public final class NioServer {
                     flushDoomed();
                 }
                 hub.tick();
+                sweep();
                 flushDoomed();
             }
         } catch (IOException | RuntimeException e) {
@@ -213,6 +215,27 @@ public final class NioServer {
         while (!doomed.isEmpty()) {
             Link link = doomed.remove(doomed.size() - 1);
             drop(link, link.failure);
+        }
+    }
+
+    private void sweep() {
+        long now = clock.millis();
+        if (now - lastSweep < 100) {
+            return;
+        }
+        lastSweep = now;
+        for (Link link : new ArrayList<>(links)) {
+            if (link.dead || link.closing) {
+                continue;
+            }
+            if (link.session == null) {
+                if (now - link.createdAt > options.handshakeTimeoutMillis) {
+                    link.fail("handshake timeout");
+                }
+            } else if (now - link.lastRead > options.idleTimeoutMillis) {
+                link.send(Packet.of(Type.KICK, "idle"));
+                link.close("idle");
+            }
         }
     }
 
