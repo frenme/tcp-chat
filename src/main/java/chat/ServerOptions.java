@@ -8,4 +8,5 @@ public final class ServerOptions {
     public long resumeWindowMillis = 60_000L;
     public long handshakeTimeoutMillis = 5_000L;
     public long idleTimeoutMillis = 60_000L;
+    public int maxPendingBytes = 256 * 1024;
 }

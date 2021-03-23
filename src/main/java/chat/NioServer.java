@@ -242,7 +242,7 @@ public final class NioServer {
     private final class Link implements Hub.Peer {
         final SocketChannel channel;
         final FrameCodec.Decoder decoder = new FrameCodec.Decoder();
-        final WriteQueue queue = new WriteQueue();
+        final WriteQueue queue = new WriteQueue(options.maxPendingBytes);
         final long createdAt;
         long lastRead;
         SelectionKey key;
