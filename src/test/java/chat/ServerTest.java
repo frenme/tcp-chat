@@ -217,4 +217,16 @@ class ServerTest {
         }
     }
 
+    @Test
+    void stopSaysGoodbyeToClients() throws Exception {
+        start();
+        ChatConnection alice = login("alice");
+        ChatConnection bob = login("bob");
+        server.stop();
+        assertEquals("shutdown", until(alice, Type.KICK).text(0));
+        assertEquals("shutdown", until(bob, Type.KICK).text(0));
+        assertThrows(EOFException.class, alice::receive);
+        server = null;
+    }
+
 }

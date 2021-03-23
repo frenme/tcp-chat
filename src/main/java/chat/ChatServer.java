@@ -23,5 +23,12 @@ public final class ChatServer {
         int port = server.start();
         System.out.println("listening " + port);
         System.out.println("server key " + identity.fingerprint());
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            try {
+                server.stop();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }));
     }
 }

@@ -38,6 +38,7 @@ public final class NioServer {
     private Thread thread;
     private volatile boolean stopping;
     private long lastSweep;
+    private long shutdownDeadline;
 
     public NioServer(ServerOptions options, Identity identity, Clock clock) {
         this.options = options;
@@ -75,7 +76,9 @@ public final class NioServer {
             while (true) {
                 selector.select(100);
                 if (stopping) {
-                    break;
+                    if (shutdownStep()) {
+                        break;
+                    }
                 }
                 Iterator<SelectionKey> it = selector.selectedKeys().iterator();
                 while (it.hasNext()) {
@@ -237,6 +240,28 @@ public final class NioServer {
                 link.close("idle");
             }
         }
+    }
+
+    private boolean shutdownStep() {
+        long now = clock.millis();
+        if (shutdownDeadline == 0) {
+            shutdownDeadline = now + options.shutdownGraceMillis;
+            try {
+                server.close();
+            } catch (IOException e) {
+                LOG.log(System.Logger.Level.DEBUG, "close failed", e);
+            }
+            for (Link link : new ArrayList<>(links)) {
+                if (link.session == null) {
+                    link.fail("server stopping");
+                } else {
+                    link.send(Packet.of(Type.KICK, "shutdown"));
+                    link.close("shutdown");
+                }
+            }
+            flushDoomed();
+        }
+        return links.isEmpty() || now >= shutdownDeadline;
     }
 
     private final class Link implements Hub.Peer {
