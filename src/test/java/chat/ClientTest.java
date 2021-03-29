@@ -68,6 +68,7 @@ class ClientTest {
         options.name = name;
         options.home = home;
         options.readTimeoutMillis = 3_000;
+        options.pingMillis = 200;
         options.backoff = new Backoff(20, 100, new Random(1));
         client = new ChatClient(options, output::add);
         typed = new PipedWriter();
@@ -217,6 +218,14 @@ class ClientTest {
         thread.join(5_000);
         assertEquals(1, exit.get());
         assertTrue(output.stream().noneMatch(line -> line.startsWith("connected")));
+    }
+
+    @Test
+    void pingsKeepIdleLinkOpen() throws Exception {
+        startClient("alice");
+        awaitOutput("connected as alice");
+        Thread.sleep(2_000);
+        assertTrue(output.stream().noneMatch(line -> line.startsWith("disconnected")), output.toString());
     }
 
 }
