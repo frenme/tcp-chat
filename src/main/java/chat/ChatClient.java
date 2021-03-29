@@ -20,6 +20,7 @@ public final class ChatClient {
         public String name;
         public Path home;
         public long readTimeoutMillis = 45_000L;
+        public Backoff backoff = new Backoff(500, 15_000, new Random());
     }
 
     static final class Fatal extends IOException {
@@ -181,6 +182,7 @@ public final class ChatClient {
             try {
                 ChatConnection connection = connect();
                 if (connection != null) {
+                    options.backoff.reset();
                     current = connection;
                     readLoop(connection);
                 }
@@ -198,8 +200,13 @@ public final class ChatClient {
             if (quitting) {
                 break;
             }
-            exit = 1;
-            break;
+            long delay = options.backoff.next();
+            out.accept("reconnecting in " + delay + " ms");
+            try {
+                Thread.sleep(delay);
+            } catch (InterruptedException e) {
+                break;
+            }
         }
     }
 
