@@ -11,6 +11,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.ZoneId;
 import java.util.Random;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 public final class ChatClient {
@@ -20,6 +23,7 @@ public final class ChatClient {
         public String name;
         public Path home;
         public long readTimeoutMillis = 45_000L;
+        public long pingMillis = 20_000L;
         public Backoff backoff = new Backoff(500, 15_000, new Random());
     }
 
@@ -68,8 +72,27 @@ public final class ChatClient {
         Thread reader = new Thread(() -> readInput(input), "chat-input");
         reader.setDaemon(true);
         reader.start();
+        ScheduledExecutorService pinger = Executors.newSingleThreadScheduledExecutor(task -> {
+            Thread thread = new Thread(task, "chat-ping");
+            thread.setDaemon(true);
+            return thread;
+        });
+        pinger.scheduleAtFixedRate(this::ping, options.pingMillis, options.pingMillis, TimeUnit.MILLISECONDS);
         networkLoop();
+        pinger.shutdownNow();
         return exit;
+    }
+
+    private void ping() {
+        ChatConnection connection = current;
+        if (connection == null) {
+            return;
+        }
+        try {
+            connection.send(Packet.of(Type.PING));
+        } catch (IOException e) {
+            connection.close();
+        }
     }
 
     void breakLink() {
