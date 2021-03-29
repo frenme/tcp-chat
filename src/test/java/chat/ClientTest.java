@@ -68,6 +68,7 @@ class ClientTest {
         options.name = name;
         options.home = home;
         options.readTimeoutMillis = 3_000;
+        options.backoff = new Backoff(20, 100, new Random(1));
         client = new ChatClient(options, output::add);
         typed = new PipedWriter();
         BufferedReader keyboard = new BufferedReader(new PipedReader(typed));
@@ -164,12 +165,39 @@ class ClientTest {
     }
 
     @Test
-    void exitsWhenServerGoesAway() throws Exception {
+    void reconnectsAndGetsMissedMessages() throws Exception {
+        startClient("alice");
+        awaitOutput("connected as alice (new)");
+        ChatConnection bob = login("bob");
+        bob.send(Packet.of(Type.SAY, "lobby", "before"));
+        awaitOutput("bob: before");
+        client.breakLink();
+        bob.send(Packet.of(Type.SAY, "lobby", "while away"));
+        awaitOutput("connected as alice (resumed)");
+        awaitOutput("bob: while away");
+        long seen = output.stream().filter(line -> line.contains("bob: before")).count();
+        assertEquals(1, seen);
+        type("back");
+        untilChat(bob, "back");
+    }
+
+    @Test
+    void keepsTryingWhileServerIsDown() throws Exception {
         startClient("alice");
         awaitOutput("connected as alice");
-        client.breakLink();
-        thread.join(5_000);
-        assertEquals(1, exit.get());
+        server.stop();
+        awaitOutput("reconnecting in");
+        awaitOutput("disconnected");
+        server = new NioServer(optionsFor(port), identity, Clock.systemUTC());
+        server.start();
+        awaitOutput("session expired");
+        awaitOutput("connected as alice (new)");
+    }
+
+    private static ServerOptions optionsFor(int port) {
+        ServerOptions options = new ServerOptions();
+        options.port = port;
+        return options;
     }
 
     @Test
